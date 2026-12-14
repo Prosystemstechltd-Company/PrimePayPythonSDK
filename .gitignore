@@ -1,0 +1,19 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Secrets
+.env
+
+# Test cache
+.pytest_cache/
+
+# Local scratch script with real references (see examples/ for shareable code)
+try_it.py
