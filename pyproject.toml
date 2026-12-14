@@ -1,6 +1,6 @@
 [project]
 name = "primepay"
-version = "0.2.0"
+version = "0.2.1"
 description = "Python client for the PrimePay payments API: mobile money, payment links, checkout, payouts, transfers and refunds."
 readme = "README.md"
 license = "MIT"
