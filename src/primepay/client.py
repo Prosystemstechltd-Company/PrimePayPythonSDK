@@ -8,6 +8,15 @@ import httpx
 
 @dataclass
 class LineItem:
+    """One line in a checkout session or sub-merchant payment link.
+
+    Attributes:
+        name: What the customer is buying.
+        unit_amount: Price of one unit.
+        quantity: How many units.
+        description: Optional extra detail shown to the customer.
+    """
+
     name: str
     unit_amount: float
     quantity: int
@@ -16,6 +25,11 @@ class LineItem:
 
 @dataclass
 class Customer:
+    """Details of the customer paying for a checkout session.
+
+    Every field is optional. Fields left as None are not sent to PrimePay.
+    """
+
     first_name: str | None = None
     last_name: str | None = None
     email: str | None = None
@@ -23,7 +37,16 @@ class Customer:
 
 
 class PrimePayError(Exception):
-    """Raised when PrimePay returns an error, or a response that cannot be read."""
+    """Raised when PrimePay returns an error, or a response that cannot be read.
+
+    Attributes:
+        message: PrimePay's explanation of the error, or a generic one.
+        status_code: The HTTP status code, if there was a response.
+        code: PrimePay's error code, such as "payment_not_found", if given.
+        request_id: The X-Request-Id header, if PrimePay sent one. Quote it to
+            PrimePay support.
+        body: The parsed JSON response, or the raw text if it was not JSON.
+    """
 
     def __init__(
         self,
@@ -91,7 +114,28 @@ def _error_from(response: httpx.Response) -> PrimePayError:
 
 
 class Client:
+    """Client for the PrimePay payments API.
+
+    Every method sends one request (``refund_payment`` may send two) and returns
+    the ``data`` part of PrimePay's JSON response.
+
+    Methods raise ``ValueError`` for missing or invalid arguments before sending
+    anything, and ``PrimePayError`` when PrimePay rejects a request. Network
+    problems such as timeouts raise httpx's own exceptions (``httpx.HTTPError``).
+
+    Example:
+        >>> client = Client(base_url="https://api.primepay.example", secret_key="sk_...")
+        >>> client.list_operators("MW")
+    """
+
     def __init__(self, base_url: str, secret_key: str, api_version: str = "v1"):
+        """Create a client.
+
+        Args:
+            base_url: The PrimePay API base URL, without the version (no "/v1").
+            secret_key: Your PrimePay secret key. Keep it out of source control.
+            api_version: The API version to call. Defaults to "v1".
+        """
         self.base_url = base_url.rstrip("/")
         self.api_version = api_version.strip("/")
         self._secret_key = secret_key
@@ -138,6 +182,20 @@ class Client:
         return self._handle(response)
 
     def list_operators(self, country: str) -> list[dict]:
+        """List the mobile money operators available in a country.
+
+        Args:
+            country: Two-letter ISO country code, such as "MW". Case and spaces are ignored.
+
+        Returns:
+            A list of operators. Use an operator's ``shortCode`` as ``provider`` in
+            other methods.
+
+        Raises:
+            ValueError: If ``country`` is missing or is not two letters. PrimePay returns
+                an empty list for unknown countries, so this is checked before sending.
+            PrimePayError: If PrimePay rejects the request.
+        """
         _require(country=country)
         country = country.strip().upper()
         # PrimePay answers an unknown country with an empty list, not an error, so check it here.
@@ -146,42 +204,159 @@ class Client:
         return self._get("mobile-money/operators", params={"country": country}, versioned=False)
 
     def get_payment(self, reference: str) -> dict:
+        """Look up a payment by its PrimePay reference.
+
+        Args:
+            reference: The payment reference, such as "TXN-...".
+
+        Returns:
+            The payment.
+
+        Raises:
+            ValueError: If a required argument is missing or blank.
+            PrimePayError: If PrimePay rejects the request.
+        """
         _require(reference=reference)
         return self._get(f"payments/{quote(reference, safe='')}")
 
     def get_payment_by_order_id(self, order_id: str) -> dict:
+        """Look up a payment by your own order ID.
+
+        Args:
+            order_id: The ``merchant_order_id`` you gave when creating the payment.
+
+        Returns:
+            The payment.
+
+        Raises:
+            ValueError: If a required argument is missing or blank.
+            PrimePayError: If PrimePay rejects the request.
+        """
         _require(order_id=order_id)
         return self._get("payments/", params={"merchantOrderId": order_id})
 
     def list_refunds(self, reference: str) -> dict:
+        """List the refunds on a payment and how much can still be refunded.
+
+        Args:
+            reference: The payment reference.
+
+        Returns:
+            A dict with ``refundable`` (the amount left to refund) and ``refunds``.
+
+        Raises:
+            ValueError: If a required argument is missing or blank.
+            PrimePayError: If PrimePay rejects the request.
+        """
         _require(reference=reference)
         return self._get(f"payments/{quote(reference, safe='')}/refunds")
 
     def get_refund(self, reference: str) -> dict:
+        """Look up a refund.
+
+        Args:
+            reference: The refund reference.
+
+        Returns:
+            The refund.
+
+        Raises:
+            ValueError: If a required argument is missing or blank.
+            PrimePayError: If PrimePay rejects the request.
+        """
         _require(reference=reference)
         return self._get(f"refunds/{quote(reference, safe='')}")
 
     def get_account(self, account_code: str) -> dict:
+        """Look up a PrimePay merchant account before transferring to it.
+
+        Args:
+            account_code: The merchant account code.
+
+        Returns:
+            The account holder's details.
+
+        Raises:
+            ValueError: If a required argument is missing or blank.
+            PrimePayError: If PrimePay rejects the request.
+        """
         _require(account_code=account_code)
         return self._get("transfers/merchant-account/recipient", params={"accountCode": account_code})
 
     def get_wallet(self, phone: str) -> dict:
+        """Look up a PrimePay wallet by phone number before transferring to it.
+
+        Args:
+            phone: The wallet's phone number.
+
+        Returns:
+            The wallet holder's details.
+
+        Raises:
+            ValueError: If a required argument is missing or blank.
+            PrimePayError: If PrimePay rejects the request.
+        """
         _require(phone=phone)
         return self._get("transfers/wallet/recipient", params={"phone": phone})
 
     def get_transfer(self, reference: str) -> dict:
+        """Look up a transfer.
+
+        Args:
+            reference: The transfer reference.
+
+        Returns:
+            The transfer.
+
+        Raises:
+            ValueError: If a required argument is missing or blank.
+            PrimePayError: If PrimePay rejects the request.
+        """
         _require(reference=reference)
         return self._get(f"transfers/{quote(reference, safe='')}")
 
     def get_mobile_money(self, provider: str, phone: str) -> dict:
+        """Check a mobile money number before sending a payout to it.
+
+        Args:
+            provider: Operator short code, such as "airtel" or "tnm".
+            phone: The recipient's phone number. Surrounding spaces are removed.
+
+        Returns:
+            The recipient's details.
+
+        Raises:
+            ValueError: If a required argument is missing or blank.
+            PrimePayError: If PrimePay rejects the request.
+        """
         _require(provider=provider, phone=phone)
         return self._get("payouts/mobile-money/recipient", params={"provider": provider, "phone": phone.strip()})
 
     def get_bank(self, bank_code: str) -> dict:
+        """Look up a bank for payouts.
+
+        Args:
+            bank_code: The bank code.
+
+        Returns:
+            The bank.
+
+        Raises:
+            ValueError: If a required argument is missing or blank.
+            PrimePayError: If PrimePay rejects the request.
+        """
         _require(bank_code=bank_code)
         return self._get("payouts/bank/recipient", params={"bankCode": bank_code})
 
     def get_banks(self) -> list[dict]:
+        """List the banks you can send payouts to.
+
+        Returns:
+            A list of banks.
+
+        Raises:
+            PrimePayError: If PrimePay rejects the request or returns an unexpected shape.
+        """
         result = self._get("payouts/banks")
         if isinstance(result, dict):
             result = result.get("banks")
@@ -190,14 +365,50 @@ class Client:
         return result
 
     def get_payout(self, reference: str) -> dict:
+        """Look up a payout.
+
+        Args:
+            reference: The payout reference.
+
+        Returns:
+            The payout.
+
+        Raises:
+            ValueError: If a required argument is missing or blank.
+            PrimePayError: If PrimePay rejects the request.
+        """
         _require(reference=reference)
         return self._get(f"payouts/{quote(reference, safe='')}")
 
     def get_payment_link(self, reference: str) -> dict:
+        """Look up a payment link.
+
+        Args:
+            reference: The payment link reference.
+
+        Returns:
+            The payment link.
+
+        Raises:
+            ValueError: If a required argument is missing or blank.
+            PrimePayError: If PrimePay rejects the request.
+        """
         _require(reference=reference)
         return self._get(f"payment-links/{quote(reference, safe='')}")
 
     def get_checkout(self, session_id: str) -> dict:
+        """Look up a checkout session.
+
+        Args:
+            session_id: The checkout session ID.
+
+        Returns:
+            The checkout session.
+
+        Raises:
+            ValueError: If a required argument is missing or blank.
+            PrimePayError: If PrimePay rejects the request.
+        """
         _require(session_id=session_id)
         return self._get(f"checkout/sessions/{quote(session_id, safe='')}")
 
@@ -209,6 +420,22 @@ class Client:
         collect_email: bool = False,
         idempotency_key: str | None = None,
     ) -> dict:
+        """Create a payment link you can share with customers.
+
+        Args:
+            name: What the link is for, shown to the customer.
+            amount: Amount to charge.
+            description: Optional extra detail shown to the customer.
+            collect_email: Ask the customer for their email address.
+            idempotency_key: Optional key for safe retries. A random key is used if
+                left out.
+
+        Returns:
+            The new payment link.
+
+        Raises:
+            PrimePayError: If PrimePay rejects the request.
+        """
         body = {"name": name, "amount": amount, "collectEmail": collect_email}
 
         if description is not None:
@@ -228,6 +455,27 @@ class Client:
         expires_in: str | None = None,
         collect_email: bool = False,
     ) -> dict:
+        """Create a payment link on behalf of a sub-merchant.
+
+        Args:
+            sub_merchant_code: The sub-merchant's code.
+            name: What the link is for, shown to the customer.
+            amount: Amount to charge.
+            idempotency_key: A key that stays the same if you retry this request, such as
+                your own order ID. PrimePay carries out the request only once per key.
+            description: Optional extra detail shown to the customer.
+            items: Optional line items (see ``LineItem``).
+            usage: "once" for a link that can be paid once, "many" for reuse.
+            expires_in: Optional lifetime of the link, in PrimePay's format.
+            collect_email: Ask the customer for their email address.
+
+        Returns:
+            The new payment link.
+
+        Raises:
+            ValueError: If a required argument is missing or blank.
+            PrimePayError: If PrimePay rejects the request.
+        """
         if not sub_merchant_code:
             raise ValueError("sub_merchant_code is required.")
         if not idempotency_key:
@@ -254,14 +502,42 @@ class Client:
 
         path = f"sub-merchants/{quote(sub_merchant_code, safe='')}/payment-links"
         return self._post(path, body, idempotency_key)
-    
+
     def deactivate_payment_link(self, link_id: str, idempotency_key: str | None = None) -> dict:
+        """Stop a payment link from accepting payments.
+
+        Args:
+            link_id: The payment link ID.
+            idempotency_key: Optional key for safe retries. A random key is used if
+                left out.
+
+        Returns:
+            The updated payment link.
+
+        Raises:
+            ValueError: If a required argument is missing or blank.
+            PrimePayError: If PrimePay rejects the request.
+        """
         if not link_id:
             raise ValueError("link_id is required.")
 
         return self._post(f"payment-links/{quote(link_id, safe='')}/deactivate", None, idempotency_key)
 
     def reactivate_payment_link(self, link_id: str, idempotency_key: str | None = None) -> dict:
+        """Let a deactivated payment link accept payments again.
+
+        Args:
+            link_id: The payment link ID.
+            idempotency_key: Optional key for safe retries. A random key is used if
+                left out.
+
+        Returns:
+            The updated payment link.
+
+        Raises:
+            ValueError: If a required argument is missing or blank.
+            PrimePayError: If PrimePay rejects the request.
+        """
         if not link_id:
             raise ValueError("link_id is required.")
 
@@ -281,6 +557,29 @@ class Client:
         metadata: dict[str, str] | None = None,
         sub_merchant_account_code: str | None = None,
     ) -> dict:
+        """Create a hosted checkout session for the customer to pay on.
+
+        Args:
+            amount: Total amount to charge.
+            currency: Currency code, such as "MWK".
+            reference: Your own reference for this checkout.
+            description: Shown to the customer.
+            return_url: Where the customer goes after paying.
+            cancel_url: Where the customer goes if they cancel.
+            idempotency_key: A key that stays the same if you retry this request, such as
+                your own order ID. PrimePay carries out the request only once per key.
+            customer: Optional customer details (see ``Customer``).
+            line_items: Optional line items (see ``LineItem``).
+            metadata: Optional string key/value pairs stored with the session.
+            sub_merchant_account_code: Take the payment on behalf of this sub-merchant.
+
+        Returns:
+            The checkout session.
+
+        Raises:
+            ValueError: If a required argument is missing or blank.
+            PrimePayError: If PrimePay rejects the request.
+        """
         if not idempotency_key:
             raise ValueError("idempotency_key is required.")
 
@@ -319,8 +618,22 @@ class Client:
             body["sub_merchant_account_code"] = sub_merchant_account_code
 
         return self._post("checkout/sessions", body, idempotency_key)
-    
+
     def cancel_checkout_session(self, session_id: str, idempotency_key: str | None = None) -> dict:
+        """Expire a checkout session so it can no longer be paid.
+
+        Args:
+            session_id: The checkout session ID.
+            idempotency_key: Optional key for safe retries. A random key is used if
+                left out.
+
+        Returns:
+            The expired checkout session.
+
+        Raises:
+            ValueError: If a required argument is missing or blank.
+            PrimePayError: If PrimePay rejects the request.
+        """
         if not session_id:
             raise ValueError("session_id is required.")
 
@@ -338,6 +651,29 @@ class Client:
         recipient_name: str | None = None,
         description: str | None = None,
     ) -> dict:
+        """Send a payout to a bank account.
+
+        This moves money. Check the account with ``get_bank`` first.
+
+        Args:
+            amount: Amount to send.
+            currency: Currency code, such as "MWK".
+            bank_code: The recipient's bank code (see ``get_banks``).
+            account_number: The recipient's account number.
+            account_name: The name on the account.
+            reference: Your own reference for this payout.
+            idempotency_key: A key that stays the same if you retry this request, such as
+                your own order ID. PrimePay carries out the request only once per key.
+            recipient_name: Optional recipient name.
+            description: Optional note for the payout.
+
+        Returns:
+            The payout.
+
+        Raises:
+            ValueError: If a required argument is missing or blank.
+            PrimePayError: If PrimePay rejects the request.
+        """
         if not idempotency_key:
             raise ValueError("idempotency_key is required.")
 
@@ -368,6 +704,28 @@ class Client:
         recipient_name: str | None = None,
         description: str | None = None,
     ) -> dict:
+        """Send a payout to a mobile money number.
+
+        This moves money. Check the number with ``get_mobile_money`` first.
+
+        Args:
+            amount: Amount to send.
+            currency: Currency code, such as "MWK".
+            provider: Operator short code, such as "airtel" or "tnm".
+            phone: The recipient's phone number.
+            reference: Your own reference for this payout.
+            idempotency_key: A key that stays the same if you retry this request, such as
+                your own order ID. PrimePay carries out the request only once per key.
+            recipient_name: Optional recipient name.
+            description: Optional note for the payout.
+
+        Returns:
+            The payout.
+
+        Raises:
+            ValueError: If a required argument is missing or blank.
+            PrimePayError: If PrimePay rejects the request.
+        """
         if not idempotency_key:
             raise ValueError("idempotency_key is required.")
 
@@ -394,6 +752,25 @@ class Client:
         idempotency_key: str,
         description: str | None = None,
     ) -> dict:
+        """Transfer money to a PrimePay wallet.
+
+        This moves money.
+
+        Args:
+            amount: Amount to send.
+            currency: Currency code, such as "MWK".
+            phone: The wallet's phone number (see ``get_wallet``).
+            idempotency_key: A key that stays the same if you retry this request, such as
+                your own order ID. PrimePay carries out the request only once per key.
+            description: Optional note for the transfer.
+
+        Returns:
+            The transfer.
+
+        Raises:
+            ValueError: If a required argument is missing or blank.
+            PrimePayError: If PrimePay rejects the request.
+        """
         if not idempotency_key:
             raise ValueError("idempotency_key is required.")
 
@@ -413,6 +790,27 @@ class Client:
         idempotency_key: str,
         description: str | None = None,
     ) -> dict:
+        """Transfer money to a PrimePay merchant account.
+
+        This moves money.
+
+        Args:
+            amount: Amount to send.
+            currency: Currency code, such as "MWK".
+            account_code: The receiving account code (see ``get_account``).
+            recipient_type: "own_account" for one of your own accounts, otherwise
+                "other_account".
+            idempotency_key: A key that stays the same if you retry this request, such as
+                your own order ID. PrimePay carries out the request only once per key.
+            description: Optional note for the transfer.
+
+        Returns:
+            The transfer.
+
+        Raises:
+            ValueError: If a required argument is missing or blank.
+            PrimePayError: If PrimePay rejects the request.
+        """
         if not idempotency_key:
             raise ValueError("idempotency_key is required.")
 
@@ -435,6 +833,24 @@ class Client:
         amount: float | None = None,
         reason: str | None = None,
     ) -> dict:
+        """Refund all or part of a payment.
+
+        With no ``amount``, this first calls ``list_refunds`` to find the amount left.
+
+        Args:
+            reference: The payment reference.
+            idempotency_key: A key that stays the same if you retry this request, such as
+                your own order ID. PrimePay carries out the request only once per key.
+            amount: Amount to refund. Leave out to refund everything that is left.
+            reason: Optional reason for the refund.
+
+        Returns:
+            The refund.
+
+        Raises:
+            ValueError: If a required argument is missing or blank, or if nothing is left to refund.
+            PrimePayError: If PrimePay rejects the request.
+        """
         if not reference:
             raise ValueError("reference is required.")
         if not idempotency_key:
@@ -468,6 +884,32 @@ class Client:
         callback_url: str | None = None,
         metadata: dict[str, str] | None = None,
     ) -> dict:
+        """Charge a customer's mobile money account.
+
+        Args:
+            amount: Amount to charge.
+            currency: Currency code, such as "MWK".
+            customer_phone: The customer's phone number.
+            provider: Operator short code, such as "airtel" or "tnm" (see
+                ``list_operators``).
+            merchant_order_id: Your own order ID. You can look the payment up by it later.
+            idempotency_key: A key that stays the same if you retry this request, such as
+                your own order ID. PrimePay carries out the request only once per key.
+            description: Optional description of the payment.
+            email: Optional customer email.
+            first_name: Optional customer first name.
+            last_name: Optional customer last name.
+            callback_url: Optional URL PrimePay notifies when the payment changes.
+            metadata: Optional string key/value pairs stored with the payment.
+
+        Returns:
+            The payment. Check its status later with ``get_payment`` or
+            ``get_payment_by_order_id``.
+
+        Raises:
+            ValueError: If a required argument is missing or blank.
+            PrimePayError: If PrimePay rejects the request.
+        """
         if not idempotency_key:
             raise ValueError("idempotency_key is required.")
 
@@ -493,6 +935,19 @@ class Client:
         callback_url: str | None = None,
         metadata: dict[str, str] | None = None,
     ) -> dict:
+        """Charge a customer's mobile money account on behalf of a sub-merchant.
+
+        Args:
+            sub_merchant_code: The sub-merchant's code.
+            Other arguments: The same as ``create_payment``.
+
+        Returns:
+            The payment.
+
+        Raises:
+            ValueError: If a required argument is missing or blank.
+            PrimePayError: If PrimePay rejects the request.
+        """
         if not sub_merchant_code:
             raise ValueError("sub_merchant_code is required.")
         if not idempotency_key:

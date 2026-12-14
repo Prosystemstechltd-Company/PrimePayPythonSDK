@@ -1,6 +1,6 @@
 [project]
 name = "primepay"
-version = "0.2.1"
+version = "0.2.2"
 description = "Python client for the PrimePay payments API: mobile money, payment links, checkout, payouts, transfers and refunds."
 readme = "README.md"
 license = "MIT"
@@ -32,6 +32,7 @@ dependencies = [
 [project.urls]
 Repository = "https://github.com/Prosystemstechltd-Company/PrimePayPythonSDK"
 Issues = "https://github.com/Prosystemstechltd-Company/PrimePayPythonSDK/issues"
+Changelog = "https://github.com/Prosystemstechltd-Company/PrimePayPythonSDK/blob/master/CHANGELOG.md"
 
 [build-system]
 requires = ["uv_build>=0.13.13,<0.14.0"]
